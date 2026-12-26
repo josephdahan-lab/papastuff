@@ -119,6 +119,8 @@ function setMapTiles() {
   // OpenStreetMap's own tiles need no API key; dark mode darkens them in CSS.
   serverMapTiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 19,
+    // The login's page rules hide where a request comes from, and OpenStreetMap refuses such requests: say the address of this site, no more.
+    referrerPolicy: 'strict-origin-when-cross-origin',
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
   }).addTo(serverMap);
 }
