@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>PapaStuff</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='48' fill='%235b6eea'/><text x='50' y='68' font-size='58' font-weight='bold' font-family='Arial,sans-serif' fill='white' text-anchor='middle'>PS</text></svg>">
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
+  <link rel="stylesheet" href="/vendor/leaflet/leaflet.css" />
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
@@ -34,8 +34,8 @@
       <button id="theme-btn" class="icon-btn" title="Toggle light / dark mode">🌙</button>
       <button id="add-btn"  class="icon-btn" title="Add tile" hidden>+ Add</button>
       <button id="watchdog-btn" class="icon-btn" title="Watchdog status">🔧</button>
-      <a href="/admin.html" class="icon-btn" title="Admin — app versions and upgrades">Admin</a>
-      <button id="edit-btn" class="icon-btn" title="Toggle edit mode">Edit</button>
+      <a href="/admin.html" id="admin-link" class="icon-btn" hidden title="Admin — app versions and upgrades">Admin</a>
+      <button id="edit-btn" class="icon-btn" hidden title="Toggle edit mode">Edit</button>
     </div>
   </header>
 
@@ -165,7 +165,7 @@
     <option value="/img/jellyfin.svg">Jellyfin</option>
     <option value="/img/immich.svg">Immich</option>
     <option value="/img/plex.svg">Plex</option>
-    <option value="/img/transmission.svg">Transmission</option>
+    <option value="/img/qbittorrent.svg">qBittorrent</option>
     <option value="/img/raspberrypi.svg">Raspberry Pi</option>
     <option value="/img/youtube.svg">YouTube</option>
     <option value="/img/googlephotos.svg">Google Photos</option>
@@ -177,6 +177,8 @@
     <option value="/img/papabackup.svg">PapaBackup</option>
     <option value="/img/maxistreams.svg">MaxiStreams</option>
     <option value="/img/papabookmarks.svg">PapaBookmarks</option>
+    <option value="/img/papasecurity.svg">PapaSecurity</option>
+    <option value="/img/paparecipes.svg">PapaRecipes</option>
     <option value="/img/googledrive.svg">Google Drive</option>
     <option value="/img/homeassistant.svg">Home Assistant</option>
   </datalist>
@@ -204,7 +206,8 @@
     </form>
   </dialog>
 
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+  <script src="/vendor/leaflet/leaflet.js"></script>
+  <script src="/papa-login/bar.js?v=2" defer></script>
   <script src="/app.js"></script>
 </body>
 </html>

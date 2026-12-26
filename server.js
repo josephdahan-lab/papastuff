@@ -5,15 +5,25 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { execFile, spawn } from 'child_process';
 import { promisify } from 'util';
+import { createRequire } from 'module';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const require = createRequire(import.meta.url);
+const { version } = require('./package.json');
+// The shared login of all Papa apps (see github papalogin). Everybody sees the tiles; only managers change them.
+const papa = require('./papa-auth.cjs').create({
+  app: 'papastuff', version,
+  view: [['POST', '/api/open']],
+  manage: [['PUT', /^\/api\//], ['*', /^\/api\/admin\//], ['*', '/admin.html']],
+  features: [['PUT', '/api/tiles', 'Edit the tiles'], ['PUT', '/api/servers/config', 'Edit the servers'], ['POST', /^\/api\/admin\/apps\/[^/]+\/upgrade$/, 'Upgrade an app']]
+});
 const PORT = parseInt(process.env.PORT || '80', 10);
 const TILES_FILE = path.join(__dirname, 'tiles.json');
 const SERVERS_FILE = path.join(__dirname, 'servers.json');
 const GLANCES_PORT = 61208;
 const GLANCES_TIMEOUT_MS = 2500;
 // Servers without Glances are read from PapaMonitor's /api/stats instead.
-const PAPAMONITOR_PORT = 8088;
+const PAPAMONITOR_PORT = parseInt(process.env.PAPAMONITOR_PORT || '8088', 10);
 const PAPAMONITOR_TIMEOUT_MS = 8000;
 
 const DEFAULT_SERVERS = [
@@ -23,16 +33,16 @@ const DEFAULT_SERVERS = [
     image: '/img/photos/precision.jpg',
     role: 'Home server · photos · NAS',
     model: 'Dell Precision 3630 Tower',
-    services: 'Immich · Jellyfin · PapaStreams · PapaStuff',
+    services: 'Immich · Jellyfin · PapaStreams · PapaStuff · qBittorrent',
     fact: 'Dell launched the Precision workstation line in 1997, aimed at engineers and 3D designers who needed more than a desktop PC.'
   },
   {
     id: 's-josephpi4',
     host: 'josephpi4',
     image: '/img/photos/pi4-board.jpg',
-    role: 'Edge node · downloads · digital frame',
+    role: 'Edge node · digital frame',
     model: 'Raspberry Pi 4 Model B (8 GB)',
-    services: 'Transmission · PapaFrame',
+    services: 'PapaFrame',
     fact: 'The Raspberry Pi 4 was the first Pi capable of driving two 4K displays at once — a leap from the Pi 3\'s single 1080p output.'
   },
   {
@@ -60,46 +70,50 @@ const DEFAULT_TILES = [
   { id: 't2', name: 'Immich',       url: 'http://{host}:2283',          icon: 'photo',     color: '#4051b5' },
   { id: 't3', name: 'Jellyfin',     url: 'http://{host}:8096',          icon: 'film',      color: '#7c4dff' },
   { id: 't4', name: 'PapaFrame',    url: 'http://josephpi4:8000',       icon: 'frame',     color: '#ff9800' },
-  { id: 't5', name: 'Transmission', url: 'http://josephpi4:9091',       icon: 'download',  color: '#009688' },
+  { id: 't5', name: 'qBittorrent',  url: 'http://precision:8080',       icon: 'download',  color: '#2f67ba' },
   { id: 't6', name: 'Pi Connect',   url: 'https://connect.raspberrypi.com', icon: 'pi',    color: '#c51a4a' },
   { id: 't7', name: 'Roadtrekker',  url: 'https://www.youtube.com/@therealroadtrekker', icon: 'youtube', color: '#ff0000' }
 ];
 
-function loadTiles() {
-  try {
-    if (!fs.existsSync(TILES_FILE)) {
-      fs.writeFileSync(TILES_FILE, JSON.stringify(DEFAULT_TILES, null, 2));
-      return DEFAULT_TILES;
-    }
-    return JSON.parse(fs.readFileSync(TILES_FILE, 'utf8'));
-  } catch (err) {
-    console.error('Failed to load tiles:', err);
-    return DEFAULT_TILES;
+// Settings files are written next to the old one and then swapped, so a power cut can't leave half a file.
+function loadFile(file, fallback) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (err) {
+    if (err.code === 'ENOENT') saveFile(file, fallback); else console.error(`Failed to load ${path.basename(file)}:`, err.message);
+    return fallback;
   }
 }
-
-function saveTiles(tiles) {
-  fs.writeFileSync(TILES_FILE, JSON.stringify(tiles, null, 2));
+function saveFile(file, value) {
+  fs.writeFileSync(`${file}.tmp`, JSON.stringify(value, null, 2));
+  fs.renameSync(`${file}.tmp`, file);
 }
+const loadTiles = () => loadFile(TILES_FILE, DEFAULT_TILES);
+const saveTiles = (tiles) => saveFile(TILES_FILE, tiles);
+const loadServersConfig = () => loadFile(SERVERS_FILE, DEFAULT_SERVERS);
+const saveServersConfig = (servers) => { saveFile(SERVERS_FILE, servers); statusCache.at = 0; };
 
-function loadServersConfig() {
-  try {
-    if (!fs.existsSync(SERVERS_FILE)) {
-      fs.writeFileSync(SERVERS_FILE, JSON.stringify(DEFAULT_SERVERS, null, 2));
-      return DEFAULT_SERVERS;
-    }
-    return JSON.parse(fs.readFileSync(SERVERS_FILE, 'utf8'));
-  } catch (err) {
-    console.error('Failed to load servers:', err);
-    return DEFAULT_SERVERS;
-  }
+// What a browser may save. Links must be web links: a "javascript:" tile would run in everybody's page.
+const WEB_LINK = /^https?:\/\/[^\s"'<>\\]+$/i, PICTURE = /^(\/(?!\/)[\w./%-]+|https?:\/\/[^\s"'<>\\]+)$/i;
+const text = (v, max) => typeof v === 'string' && v.length <= max;
+function badTile(t) {
+  if (!t || typeof t !== 'object') return 'not a tile';
+  if (!text(t.id, 60) || !text(t.name, 60) || !t.name.trim()) return 'a tile needs a name';
+  if (!text(t.url, 2000) || !WEB_LINK.test(t.url)) return `“${t.name}”: the address must start with http:// or https://`;
+  for (const k of ['image', 'logo']) if (t[k] != null && t[k] !== '' && !(text(t[k], 2000) && PICTURE.test(t[k]))) return `“${t.name}”: this picture address can’t be used`;
+  if (t.color != null && !/^#[0-9a-f]{3,8}$/i.test(t.color)) return `“${t.name}”: not a color`;
+  if (t.icon != null && !/^[a-z]{1,20}$/.test(t.icon)) return `“${t.name}”: unknown icon`;
+  return '';
 }
-
-function saveServersConfig(servers) {
-  fs.writeFileSync(SERVERS_FILE, JSON.stringify(servers, null, 2));
+function badServer(s) {
+  if (!s || typeof s !== 'object' || !text(s.host, 253) || !/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/i.test(s.host.trim())) return 'each server needs a host name or address';
+  for (const k of ['id', 'role', 'model', 'services', 'location', 'fact']) if (s[k] != null && !text(s[k], 400)) return `${s.host}: “${k}” is too long`;
+  if (s.image != null && s.image !== '' && !(text(s.image, 2000) && PICTURE.test(s.image))) return `${s.host}: this picture address can’t be used`;
+  return '';
 }
+const keep = (o, keys) => Object.fromEntries(keys.filter(k => o[k] !== undefined).map(k => [k, o[k]]));
 
 const app = express();
+app.disable('x-powered-by');
+app.use(papa.middleware);
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
@@ -108,9 +122,18 @@ app.get('/api/tiles', (req, res) => {
 });
 
 app.put('/api/tiles', (req, res) => {
-  if (!Array.isArray(req.body)) return res.status(400).json({ error: 'expected array' });
-  saveTiles(req.body);
+  if (!Array.isArray(req.body) || req.body.length > 300) return res.status(400).json({ error: 'expected a list of tiles' });
+  const error = req.body.map(badTile).find(Boolean);
+  if (error) return res.status(400).json({ error });
+  saveTiles(req.body.map(t => keep(t, ['id', 'name', 'url', 'icon', 'color', 'image', 'logo'])));
   res.json({ ok: true });
+});
+
+// Counts which service was opened, for the activity page. The Papa apps count their own visits.
+app.post('/api/open', (req, res) => {
+  const tile = loadTiles().find(t => t.id === req.body?.id);
+  if (tile && !/^papa/i.test(tile.name)) papa.count(req.papa, 'Visit', 1, tile.name);
+  res.status(204).end();
 });
 
 async function fetchGlances(server) {
@@ -129,7 +152,7 @@ async function fetchGlances(server) {
 }
 
 async function fetchPapaMonitor(server) {
-  const res = await fetch(`http://${server.host}:${PAPAMONITOR_PORT}/api/stats`, {
+  const res = await papa.fetchFrom(`papamonitor-${server.host.toLowerCase()}`, `http://${server.host}:${PAPAMONITOR_PORT}/api/stats`, {
     signal: AbortSignal.timeout(PAPAMONITOR_TIMEOUT_MS)
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -217,14 +240,15 @@ app.get('/api/servers/config', (req, res) => {
 });
 
 app.put('/api/servers/config', async (req, res) => {
-  if (!Array.isArray(req.body) || !req.body.every(s => s && typeof s.host === 'string' && s.host.trim())) {
-    return res.status(400).json({ error: 'expected array of servers with a host' });
-  }
+  if (!Array.isArray(req.body) || req.body.length > 50) return res.status(400).json({ error: 'expected a list of servers' });
+  const error = req.body.map(badServer).find(Boolean);
+  if (error) return res.status(400).json({ error });
+  const servers = req.body.map(s => ({ ...keep(s, ['id', 'host', 'image', 'role', 'model', 'services', 'fact', 'location', 'lat', 'lon', 'geoFor']), host: s.host.trim() }));
   const failed = [];
-  for (const s of req.body) {
+  for (const s of servers) {
     if (!(await locateServer(s))) failed.push(s.host);
   }
-  saveServersConfig(req.body);
+  saveServersConfig(servers);
   res.json({ ok: true, ...(failed.length && { notFound: failed }) });
 });
 
@@ -249,7 +273,7 @@ async function locateServer(s) {
   try {
     const url = 'https://nominatim.openstreetmap.org/search?format=json&limit=1&q=' + encodeURIComponent(loc);
     const r = await fetch(url, {
-      headers: { 'User-Agent': 'PapaStuff/1.0 (self-hosted home dashboard)' },
+      headers: { 'User-Agent': 'home-dashboard/1.0' },
       signal: AbortSignal.timeout(8000)
     });
     const hit = r.ok ? (await r.json())[0] : null;
@@ -263,8 +287,18 @@ async function locateServer(s) {
   }
 }
 
-app.get('/api/servers', async (req, res) => {
-  const results = await Promise.all(loadServersConfig().map(async (cfg) => {
+// Asking every server takes seconds, so one answer serves all open pages for a moment.
+const STATUS_MS = 20000;
+const statusCache = { at: 0, value: null, asking: null };
+function serverStatus() {
+  if (statusCache.value && Date.now() - statusCache.at < STATUS_MS) return statusCache.value;
+  statusCache.asking ||= askServers().then(v => { statusCache.value = v; statusCache.at = Date.now(); return v; }).finally(() => { statusCache.asking = null; });
+  return statusCache.asking;
+}
+app.get('/api/servers', async (req, res) => res.json(await serverStatus()));
+
+async function askServers() {
+  return Promise.all(loadServersConfig().map(async (cfg) => {
     try {
       return buildServer(cfg, await fetchGlances(cfg));
     } catch {}
@@ -274,8 +308,7 @@ app.get('/api/servers', async (req, res) => {
       return buildServer(cfg, null);
     }
   }));
-  res.json(results);
-});
+}
 
 /* ---------- French joke of the day (deviens-marrant.fr) ---------- */
 
@@ -320,7 +353,10 @@ const APPS = [
   { id: 'papastreams',   name: 'PapaStreams',   dir: path.join(HOME, 'papastreams'),   npmDir: 'server', services: ['papastreams'] },
   { id: 'papabackup',    name: 'PapaBackup',    dir: path.join(HOME, 'papabackup'),    npmDir: null,     services: ['papabackup'] },
   { id: 'papabookmarks', name: 'PapaBookmarks', dir: path.join(HOME, 'papabookmarks'), npmDir: '',       services: ['papabookmarks'] },
-  { id: 'papamonitor',   name: 'PapaMonitor',   dir: path.join(HOME, 'papamonitor'),   npmDir: null,     services: ['papamonitor', 'papamonitor-web'] }
+  { id: 'papamonitor',   name: 'PapaMonitor',   dir: path.join(HOME, 'papamonitor'),   npmDir: null,     services: ['papamonitor', 'papamonitor-web'] },
+  { id: 'papasecurity',  name: 'PapaSecurity',  dir: path.join(HOME, 'papasecurity'),  npmDir: null,     services: ['papasecurity'] },
+  { id: 'paparecipes',   name: 'PapaRecipes',   dir: path.join(HOME, 'paparecipes'),   npmDir: '',       services: ['paparecipes'] },
+  { id: 'papalogin',     name: 'PapaLogin',     dir: path.join(HOME, 'papalogin'),     npmDir: '',       services: ['papalogin'] }
 ];
 
 const upgrading = new Set();

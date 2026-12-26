@@ -30,7 +30,7 @@ const FUN_FACTS = {
   Jellyfin:      'Jellyfin was forked from Emby in late 2018 after Emby went closed-source — it stays 100% free and open-source forever.',
   Immich:        'Started in 2022 by Alex Tran during paternity leave, Immich is now one of the fastest-growing self-hosted projects on GitHub.',
   PapaFrame:     'A custom digital photo frame — the Raspberry Pi 4 has enough GPU muscle to fade between 4K photos without breaking a sweat.',
-  Transmission: 'Transmission ships as the default BitTorrent client on macOS, Ubuntu, and Fedora — first released in 2005 and still under 1 MB.',
+  qBittorrent:   'qBittorrent started in 2006 as a free, ad-free alternative to µTorrent — it is built on the libtorrent library and the Qt toolkit.',
   'Pi Connect':  'Raspberry Pi Connect launched in May 2024, giving every Pi a free browser-based remote desktop without port-forwarding.',
   Roadtrekker:   'YouTube was founded above a pizzeria in San Mateo in 2005 — its first video, "Me at the zoo," is still online.',
   hpenvy:        'The HP Envy line debuted in 2009 — originally HP\'s answer to the MacBook Pro before becoming a desktop family.',
@@ -82,12 +82,16 @@ async function loadServers() {
   renderServers();
 }
 
+// Says why a change was refused and shows the saved state again.
+async function put(url, value) {
+  const res = await fetch(url, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value) });
+  const result = await res.json().catch(() => ({}));
+  if (!res.ok) alert(`Not saved: ${result.error || `error ${res.status}`}`);
+  return { ...result, ok: res.ok };
+}
+
 async function saveTiles() {
-  await fetch('/api/tiles', {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(tiles)
-  });
+  if (!(await put('/api/tiles', tiles)).ok) await loadTiles();
 }
 
 async function loadServerConfig() {
@@ -96,12 +100,7 @@ async function loadServerConfig() {
 }
 
 async function saveServerConfig() {
-  const res = await fetch('/api/servers/config', {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(serverConfig)
-  });
-  const result = await res.json().catch(() => ({}));
+  const result = await put('/api/servers/config', serverConfig);
   if (result.notFound?.length) {
     alert(`Couldn't find the location of: ${result.notFound.join(', ')}.\nTry "City, country", or enter coordinates as "lat, lon".`);
   }
@@ -237,11 +236,7 @@ async function moveServer(id, dir) {
   const order = serverConfig.map(s => s.id);
   SERVERS.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
   renderServers();
-  await fetch('/api/servers/config', {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(serverConfig)
-  });
+  await put('/api/servers/config', serverConfig);
 }
 
 async function openServerDialog(id) {
@@ -355,7 +350,9 @@ function render() {
     a.appendChild(controls);
 
     a.addEventListener('click', (e) => {
-      if (editing) { e.preventDefault(); }
+      if (editing) { e.preventDefault(); return; }
+      // which services are used, for the activity page; must not delay the click
+      fetch('/api/open', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: t.id }), keepalive: true }).catch(() => {});
     });
 
     a.addEventListener('dragstart', (e) => {
@@ -530,6 +527,13 @@ async function loadJoke() {
     document.getElementById('joke').hidden = false;
   } catch { /* leave the banner hidden */ }
 }
+
+// Only managers change tiles and servers (the server checks it too).
+document.addEventListener('papa-user', e => {
+  const manage = e.detail.level === 'manage' || e.detail.login === false;
+  editBtn.hidden = !manage;
+  document.getElementById('admin-link').hidden = !manage;
+});
 
 initTheme();
 updateClocks();

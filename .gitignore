@@ -1,2 +1,8 @@
 papastuff.log
 public/file-analysis
+node_modules/
+
+# Your own tiles and servers: the server writes a first copy itself
+tiles.json
+servers.json
+*.tmp
