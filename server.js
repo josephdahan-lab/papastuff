@@ -10,16 +10,18 @@ import { createRequire } from 'module';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
 const { version } = require('./package.json');
-// The shared login of all Papa apps (see github papalogin). Everybody sees the tiles; only managers change them.
+// The shared login of all Papa apps (see github papalogin). Everybody has a page of their own and changes it as they
+// like. The servers, their map and the upgrades are for managers, also for looking.
 const papa = require('./papa-auth.cjs').create({
-  app: 'papastuff', version,
-  view: [['POST', '/api/open']],
-  manage: [['PUT', /^\/api\//], ['*', /^\/api\/admin\//], ['*', '/admin.html']],
+  app: 'papastuff', version, people: true,
+  view: [['POST', '/api/open'], ['PUT', '/api/tiles'], ['PUT', '/api/page']],
+  manage: [['*', /^\/api\/servers\/./], ['*', /^\/api\/admin(\/|$)/], ['*', '/admin.html'], ['*', /^\/file-analysis(\/|$)/]],
   features: [['PUT', '/api/tiles', 'Edit the tiles'], ['PUT', '/api/servers/config', 'Edit the servers'], ['POST', /^\/api\/admin\/apps\/[^/]+\/upgrade$/, 'Upgrade an app']]
 });
 const PORT = parseInt(process.env.PORT || '80', 10);
-const TILES_FILE = path.join(__dirname, 'tiles.json');
-const SERVERS_FILE = path.join(__dirname, 'servers.json');
+const DATA = process.env.PAPASTUFF_DATA || path.join(__dirname, 'data');      // people/<number of the person>/page.json
+const OLD_TILES = process.env.PAPASTUFF_OLD_TILES || path.join(__dirname, 'tiles.json'); // the one page of everybody, before 2.0
+const SERVERS_FILE = process.env.PAPASTUFF_SERVERS || path.join(__dirname, 'servers.json');
 const GLANCES_PORT = 61208;
 const GLANCES_TIMEOUT_MS = 2500;
 // Servers without Glances are read from PapaMonitor's /api/stats instead.
@@ -65,16 +67,6 @@ const DEFAULT_SERVERS = [
   }
 ];
 
-const DEFAULT_TILES = [
-  { id: 't1', name: 'PapaStreams',  url: 'http://{host}:3000',          icon: 'music',     color: '#e91e63' },
-  { id: 't2', name: 'Immich',       url: 'http://{host}:2283',          icon: 'photo',     color: '#4051b5' },
-  { id: 't3', name: 'Jellyfin',     url: 'http://{host}:8096',          icon: 'film',      color: '#7c4dff' },
-  { id: 't4', name: 'PapaFrame',    url: 'http://josephpi4:8000',       icon: 'frame',     color: '#ff9800' },
-  { id: 't5', name: 'qBittorrent',  url: 'http://precision:8080',       icon: 'download',  color: '#2f67ba' },
-  { id: 't6', name: 'Pi Connect',   url: 'https://connect.raspberrypi.com', icon: 'pi',    color: '#c51a4a' },
-  { id: 't7', name: 'Roadtrekker',  url: 'https://www.youtube.com/@therealroadtrekker', icon: 'youtube', color: '#ff0000' }
-];
-
 // Settings files are written next to the old one and then swapped, so a power cut can't leave half a file.
 function loadFile(file, fallback) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (err) {
@@ -83,11 +75,46 @@ function loadFile(file, fallback) {
   }
 }
 function saveFile(file, value) {
-  fs.writeFileSync(`${file}.tmp`, JSON.stringify(value, null, 2));
+  fs.writeFileSync(`${file}.tmp`, JSON.stringify(value, null, 2), { mode: 0o600 });
   fs.renameSync(`${file}.tmp`, file);
 }
-const loadTiles = () => loadFile(TILES_FILE, DEFAULT_TILES);
-const saveTiles = (tiles) => saveFile(TILES_FILE, tiles);
+
+/* ---------- Everybody's own page ---------- */
+
+// How the apps look as a tile. Their addresses come from PapaLogin, which knows what each person may open.
+const LOOKS = { papastreams: '#e91e63', paparecipes: '#ad1230', papabookmarks: '#4051b5', papaframe: '#ff9800', papamonitor: '#2196f3', papabackup: '#4051b5', papasecurity: '#4051b5', jellyfin: '#7c4dff', immich: '#4051b5' };
+const TOOLS = ['papamonitor', 'papabackup', 'papasecurity']; // not on a new page unless asked for
+function appTiles(req) {
+  const host = String(req.headers.host || '').replace(/:\d+$/, '');
+  return (req.papa.apps || []).filter(a => a.icon !== 'papastuff').map(a => {
+    const u = new URL(a.url), own = u.hostname === host, url = own ? `${u.protocol}//{host}${u.port ? `:${u.port}` : ''}${u.pathname === '/' || u.search ? '' : u.pathname}` : u.search ? u.origin : a.url, pic = LOOKS[a.icon] && `/img/${a.icon}.svg`;
+    return { id: `app-${a.id}`, name: a.name, url, icon: 'link', color: LOOKS[a.icon] || '#4051b5', ...(pic ? { image: pic, logo: pic } : {}), app: a.icon };
+  });
+}
+const keepTile = t => keep(t, ['id', 'name', 'url', 'icon', 'color', 'image', 'logo']);
+const same = (t, a, host) => t.name.trim().toLowerCase() === a.name.toLowerCase() || [t, a].map(x => x.url.replace(/\{host\}/g, host).replace(/\/$/, '').toLowerCase()).reduce((x, y) => x === y);
+// PapaLogin can know a longer address that opens a service without its own login (Immich). The tile keeps the short one.
+function quick(req, tiles) {
+  const host = String(req.headers.host || '').replace(/:\d+$/, ''), links = (req.papa.apps || []).map(a => new URL(a.url)).filter(u => u.search);
+  return tiles.map(t => { let u; try { u = new URL(t.url.replace(/\{host\}/g, host)); } catch { return t; } const l = u.pathname === '/' && !u.search && !u.hash && links.find(l => l.origin === u.origin); return l ? { ...t, go: l.href } : t; });
+}
+const pageFile = who => path.join(papa.place(DATA, who), 'page.json');
+const savePage = (who, page) => { papa.home(DATA, who); saveFile(pageFile(who), page); };
+// What the one page of everybody was belongs to the person who set this server up.
+function oldPage() {
+  let tiles; try { tiles = JSON.parse(fs.readFileSync(OLD_TILES, 'utf8')); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+  return { tiles, clocks: [{ city: 'Seattle', tz: 'America/Los_Angeles' }, { city: 'New York', tz: 'America/New_York' }, { city: 'Marseille', tz: 'Europe/Paris' }], look: null, joke: true, hello: false };
+}
+function pageOf(req) {
+  const who = req.papa;
+  papa.adopt(DATA, who, dir => { const old = oldPage(); if (old && !fs.existsSync(path.join(dir, 'page.json'))) saveFile(path.join(dir, 'page.json'), old); });
+  try { return JSON.parse(fs.readFileSync(pageFile(who), 'utf8')); } catch (e) { if (e.code !== 'ENOENT') throw e; } // a damaged page is said, never replaced by an empty one
+  const wanted = who.start?.apps, tiles = appTiles(req).filter(t => (wanted ? wanted.includes(t.app) : !TOOLS.includes(t.app))).map(keepTile);
+  const page = { tiles, clocks: null, look: who.start?.look || null, joke: true, hello: true }; // no clocks: the browser fills in the time zone it is in
+  if (who.service || who.offline) return page; // somebody else asks, or not all is known: don't write down a first page
+  savePage(who, page);
+  return page;
+}
 const loadServersConfig = () => loadFile(SERVERS_FILE, DEFAULT_SERVERS);
 const saveServersConfig = (servers) => { saveFile(SERVERS_FILE, servers); statusCache.at = 0; };
 
@@ -114,25 +141,50 @@ const keep = (o, keys) => Object.fromEntries(keys.filter(k => o[k] !== undefined
 const app = express();
 app.disable('x-powered-by');
 app.use(papa.middleware);
+// The very first visit starts on the welcome page of PapaLogin, which also asks what should be on this page.
+app.get(['/', '/index.html'], (req, res, next) => (req.papa.welcomed === false ? res.redirect(302, `${papa.loginUrl(req)}welcome`) : next()));
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
-app.get('/api/tiles', (req, res) => {
-  res.json(loadTiles());
+const manager = req => req.papa.level === 'manage';
+// PapaMonitor opens this page once a day and looks whether the map still comes. Its account only looks, at the map too.
+const seesServers = req => manager(req) || req.papa.user === 'pagecheck';
+app.get('/api/page', (req, res) => {
+  const page = pageOf(req);
+  res.json({ ...page, tiles: quick(req, page.tiles), name: req.papa.name, manage: manager(req), servers: seesServers(req), apps: appTiles(req).filter(t => !page.tiles.some(x => same(x, t, String(req.headers.host || '').replace(/:\d+$/, '')))).map(keepTile) });
 });
+app.get('/api/tiles', (req, res) => res.json(pageOf(req).tiles));
 
 app.put('/api/tiles', (req, res) => {
   if (!Array.isArray(req.body) || req.body.length > 300) return res.status(400).json({ error: 'expected a list of tiles' });
   const error = req.body.map(badTile).find(Boolean);
   if (error) return res.status(400).json({ error });
-  saveTiles(req.body.map(t => keep(t, ['id', 'name', 'url', 'icon', 'color', 'image', 'logo'])));
+  savePage(req.papa, { ...pageOf(req), tiles: req.body.map(keepTile) });
   res.json({ ok: true });
 });
 
+const zone = tz => { try { new Intl.DateTimeFormat('en', { timeZone: tz }); return true; } catch { return false; } };
+const PARTS = {
+  clocks: v => Array.isArray(v) && v.length <= 6 && v.every(c => c && text(c.city, 40) && c.city.trim() && text(c.tz, 60) && zone(c.tz)) && v.map(c => ({ city: c.city.trim(), tz: c.tz })),
+  look: v => ['light', 'dark'].includes(v) && v, joke: v => typeof v === 'boolean' && [v], hello: v => typeof v === 'boolean' && [v],
+};
+app.put('/api/page', (req, res) => {
+  const page = pageOf(req), more = {};
+  for (const [k, ok] of Object.entries(PARTS)) if (Object.hasOwn(req.body || {}, k)) { const v = ok(req.body[k]); if (!v) return res.status(400).json({ error: `this can’t be saved: ${k}` }); more[k] = ['joke', 'hello'].includes(k) ? v[0] : v; }
+  savePage(req.papa, { ...page, ...more });
+  res.json({ ok: true });
+});
+
+// What PapaLogin shows on somebody's profile, and their part of "Download everything".
+app.get('/api/mine', (req, res) => res.json({ counts: [[pageOf(req).tiles.length, 'tile', 'tiles']] }));
+app.get('/api/mine/export', (req, res) => res.json({ app: 'PapaStuff', page: pageOf(req) }));
+
 // Counts which service was opened, for the activity page. The Papa apps count their own visits.
 app.post('/api/open', (req, res) => {
-  const tile = loadTiles().find(t => t.id === req.body?.id);
-  if (tile && !/^papa/i.test(tile.name)) papa.count(req.papa, 'Visit', 1, tile.name);
+  const tile = pageOf(req).tiles.find(t => t.id === req.body?.id);
+  // the names people give their own links are theirs: only the services everybody knows are counted by name
+  const known = tile && (req.papa.apps || []).some(a => a.name === tile.name) || tile && manager(req);
+  if (tile && !/^papa/i.test(tile.name)) papa.count(req.papa, 'Visit', 1, known ? tile.name : 'Own links');
   res.status(204).end();
 });
 
@@ -295,7 +347,7 @@ function serverStatus() {
   statusCache.asking ||= askServers().then(v => { statusCache.value = v; statusCache.at = Date.now(); return v; }).finally(() => { statusCache.asking = null; });
   return statusCache.asking;
 }
-app.get('/api/servers', async (req, res) => res.json(await serverStatus()));
+app.get('/api/servers', async (req, res) => (seesServers(req) ? res.json(await serverStatus()) : res.status(403).json({ error: 'Only for administrators.' })));
 
 async function askServers() {
   return Promise.all(loadServersConfig().map(async (cfg) => {
@@ -473,6 +525,8 @@ app.post('/api/admin/apps/:id/upgrade', async (req, res) => {
     upgrading.delete(target.id);
   }
 });
+
+app.use((err, req, res, next) => { if (res.headersSent) return next(err); if (!err.status || err.status >= 500) console.error(req.method, req.path, err.message); res.status(err.status || 500).json({ error: err.status && err.status < 500 ? 'this can’t be read' : 'your page can’t be read right now' }); });
 
 app.listen(PORT, () => {
   console.log(`\n  PapaStuff launcher running on http://localhost:${PORT}\n`);

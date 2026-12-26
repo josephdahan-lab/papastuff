@@ -16,7 +16,7 @@
          class="icon-btn tailscale-link"
          href="https://login.tailscale.com/admin/machines"
          target="_blank"
-         rel="noopener"
+         rel="noopener" hidden data-manage
          title="Tailscale admin">
         <svg class="tailscale-logo" viewBox="0 0 24 24" aria-hidden="true">
           <circle cx="4"  cy="4"  r="2" class="ts-dot ts-on" />
@@ -33,47 +33,33 @@
       </a>
       <button id="theme-btn" class="icon-btn" title="Toggle light / dark mode">🌙</button>
       <button id="add-btn"  class="icon-btn" title="Add tile" hidden>+ Add</button>
-      <button id="watchdog-btn" class="icon-btn" title="Watchdog status">🔧</button>
-      <a href="/admin.html" id="admin-link" class="icon-btn" hidden title="Admin — app versions and upgrades">Admin</a>
-      <button id="edit-btn" class="icon-btn" hidden title="Toggle edit mode">Edit</button>
+      <button id="watchdog-btn" class="icon-btn" hidden data-manage title="Watchdog status">🔧</button>
+      <a href="/admin.html" id="admin-link" class="icon-btn" hidden data-manage title="Admin — app versions and upgrades">Admin</a>
+      <button id="edit-btn" class="icon-btn" title="Change your page">Edit</button>
     </div>
   </header>
+
+  <section class="hello" id="hello" hidden>
+    <div><b id="hello-name"></b> Press Edit to add your own links, move them or take them off. Nobody else sees what you change.</div>
+    <button id="hello-btn" class="icon-btn">Got it</button>
+  </section>
 
   <section class="joke" id="joke" hidden>
     <p class="joke-label">La vanne du jour</p>
     <p class="joke-amorce" id="joke-amorce"></p>
     <p class="joke-chute" id="joke-chute"></p>
     <p class="joke-credit"><a id="joke-link" target="_blank" rel="noopener">Voir la vanne</a> · <a id="joke-attr" target="_blank" rel="noopener">Deviens Marrant</a></p>
+    <button type="button" class="off" id="joke-off" title="Take it off my page" aria-label="Take the joke of the day off my page">×</button>
   </section>
 
-  <section class="clocks" id="clocks">
-    <div class="clock" data-tz="America/Los_Angeles">
-      <div class="clock-face"></div>
-      <div class="clock-text">
-        <p class="clock-city">Seattle</p>
-        <p class="clock-date">--</p>
-      </div>
-    </div>
-    <div class="clock" data-tz="America/New_York">
-      <div class="clock-face"></div>
-      <div class="clock-text">
-        <p class="clock-city">New York</p>
-        <p class="clock-date">--</p>
-      </div>
-    </div>
-    <div class="clock" data-tz="Europe/Paris">
-      <div class="clock-face"></div>
-      <div class="clock-text">
-        <p class="clock-city">Marseille</p>
-        <p class="clock-date">--</p>
-      </div>
-    </div>
-  </section>
+  <section class="clocks" id="clocks" aria-label="Clocks"></section>
 
   <main>
+    <div id="more" class="more" hidden></div>
     <div id="grid" class="grid"></div>
+    <p id="empty" class="empty" hidden>Your page is empty. <button id="empty-btn" class="icon-btn">Add something</button></p>
 
-    <section class="server-status-section">
+    <section class="server-status-section" id="servers-section" hidden>
       <div class="section-header">
         <div>
           <p class="section-label">Linux servers</p>
@@ -122,6 +108,21 @@
       </div>
     </form>
   </dialog>
+
+  <!-- Add / Edit clock dialog -->
+  <dialog id="clock-dialog">
+    <form method="dialog" id="clock-form">
+      <h2 id="clock-title">Add a clock</h2>
+      <label>Time zone<input name="tz" list="zones" required placeholder="Europe/Paris" autocomplete="off" /></label>
+      <label>Name on your page<input name="city" maxlength="40" placeholder="Paris" autocomplete="off" /></label>
+      <datalist id="zones"></datalist>
+      <div class="dialog-actions">
+        <button type="button" id="clock-cancel">Cancel</button>
+        <button type="submit" class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+  <div id="toast" class="toast" role="status" hidden></div>
 
   <!-- Add / Edit server dialog -->
   <dialog id="server-dialog">
@@ -207,7 +208,7 @@
   </dialog>
 
   <script src="/vendor/leaflet/leaflet.js"></script>
-  <script src="/papa-login/bar.js?v=2" defer></script>
+  <script src="/papa-login/bar.js?v=3" defer></script>
   <script src="/app.js"></script>
 </body>
 </html>

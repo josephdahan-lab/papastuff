@@ -6,3 +6,6 @@ node_modules/
 tiles.json
 servers.json
 *.tmp
+
+# Everybody’s own page
+data/

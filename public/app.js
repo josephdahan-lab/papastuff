@@ -15,6 +15,7 @@ const serverForm = document.getElementById('server-form');
 const serverDialogTitle = document.getElementById('server-dialog-title');
 const serverCancelBtn = document.getElementById('server-cancel-btn');
 
+let page = { tiles: [], clocks: [], apps: [] };
 let tiles = [];
 let editing = false;
 let editingId = null;
@@ -66,10 +67,37 @@ function expandUrl(url) {
   return url.replace(/\{host\}/g, location.hostname || 'localhost');
 }
 
-async function loadTiles() {
-  const res = await fetch('/api/tiles');
-  tiles = await res.json();
+async function loadPage() {
+  const res = await fetch('/api/page').catch(() => null);
+  if (!res) return toast('PapaStuff doesn’t answer right now.');
+  const got = await res.json().catch(() => ({}));
+  if (!res.ok) { if (res.status !== 401) toast(got.error || 'Your page can’t be read right now.'); return; }
+  page = got;
+  tiles = page.tiles;
+  // a new page has no clocks yet: it shows the time zone of this browser until somebody changes the clocks
+  if (!page.clocks) { const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; page.clocks = [{ city: cityOf(tz), tz }]; }
+  if (page.look) { applyTheme(page.look); localStorage.setItem('papastuff-theme', page.look); }
+  document.getElementById('hello').hidden = !page.hello;
+  document.getElementById('hello-name').textContent = `Hello ${page.name}, this page is yours.`;
+  for (const el of document.querySelectorAll('[data-manage]')) el.hidden = !page.manage;
+  document.getElementById('servers-section').hidden = !page.servers;
+  if (page.servers && !serverTimer) { loadServers(); serverTimer = setInterval(loadServers, SERVERS_REFRESH_MS); }
+  if (page.joke !== false) loadJoke();
+  renderClocks();
   render();
+}
+let serverTimer = null;
+const cityOf = tz => tz.split('/').pop().replace(/_/g, ' ');
+
+// Nothing asks "are you sure?": it is done, and one click brings it back.
+let toastTimer = null;
+function toast(text, undo) {
+  const el = document.getElementById('toast');
+  el.textContent = text;
+  if (undo) { const b = document.createElement('button'); b.type = 'button'; b.textContent = 'Undo'; b.onclick = () => { el.hidden = true; undo(); }; el.append(b); }
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; }, 9000);
 }
 
 async function loadServers() {
@@ -84,14 +112,19 @@ async function loadServers() {
 
 // Says why a change was refused and shows the saved state again.
 async function put(url, value) {
-  const res = await fetch(url, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value) });
+  const res = await fetch(url, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value) }).catch(() => null);
+  if (!res) { toast('Not saved: PapaStuff doesn’t answer right now.'); return { ok: false }; }
   const result = await res.json().catch(() => ({}));
-  if (!res.ok) alert(`Not saved: ${result.error || `error ${res.status}`}`);
+  if (!res.ok) toast(`Not saved: ${result.error || `error ${res.status}`}`);
   return { ...result, ok: res.ok };
 }
 
 async function saveTiles() {
-  if (!(await put('/api/tiles', tiles)).ok) await loadTiles();
+  if (!(await put('/api/tiles', tiles)).ok) await loadPage();
+}
+async function savePart(part) {
+  Object.assign(page, part);
+  if (!(await put('/api/page', part)).ok) await loadPage();
 }
 
 async function loadServerConfig() {
@@ -276,10 +309,11 @@ function updatePreview(input, previewId) {
 
 function render() {
   grid.innerHTML = '';
+  renderMore();
   for (const t of tiles) {
     const a = document.createElement('a');
     a.className = 'tile';
-    a.href = expandUrl(t.url);
+    a.href = t.go || expandUrl(t.url);
     a.target = '_blank';
     a.rel = 'noopener';
     a.dataset.id = t.id;
@@ -339,7 +373,7 @@ function render() {
     });
     controls.querySelector('.del').addEventListener('click', (e) => {
       e.preventDefault(); e.stopPropagation();
-      if (confirm(`Remove "${t.name}"?`)) removeTile(t.id);
+      removeTile(t.id);
     });
 
     const caption = document.createElement('div');
@@ -397,6 +431,8 @@ function setEditing(on) {
   editBtn.textContent = on ? 'Done' : 'Edit';
   addBtn.hidden = !on;
   addServerBtn.hidden = !on;
+  renderClocks();
+  renderMore();
   grid.querySelectorAll('.tile').forEach(el => el.draggable = on);
 }
 
@@ -415,10 +451,30 @@ function openDialog(tile) {
 }
 
 function removeTile(id) {
-  tiles = tiles.filter(t => t.id !== id);
+  const i = tiles.findIndex(t => t.id === id);
+  if (i < 0) return;
+  const [gone] = tiles.splice(i, 1);
   saveTiles();
   render();
+  toast(`${gone.name} is off your page.`, () => { tiles.splice(Math.min(i, tiles.length), 0, gone); saveTiles(); render(); });
 }
+
+// While editing: the apps this person may open that are not on the page.
+function renderMore() {
+  const el = document.getElementById('more');
+  const left = (page.apps || []).filter(a => !tiles.some(t => t.url === a.url || t.name.trim().toLowerCase() === a.name.toLowerCase()));
+  el.replaceChildren(...left.map(a => {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'icon-btn';
+    if (a.logo) { const i = document.createElement('img'); i.src = a.logo; i.alt = ''; b.append(i); }
+    b.append(`+ ${a.name}`);
+    b.onclick = () => { tiles.push({ ...a, id: tiles.some(t => t.id === a.id) ? newId() : a.id }); saveTiles(); render(); };
+    return b;
+  }));
+  el.hidden = !editing || !left.length;
+  if (left.length) el.prepend('Also yours: ');
+  document.getElementById('empty').hidden = tiles.length > 0;
+}
+const newId = () => 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
 form.addEventListener('submit', (e) => {
   e.preventDefault();
@@ -434,9 +490,10 @@ form.addEventListener('submit', (e) => {
 
   if (editingId) {
     const i = tiles.findIndex(t => t.id === editingId);
-    if (i >= 0) tiles[i] = { ...tiles[i], ...data };
+    if (i >= 0) tiles[i] = { ...tiles[i], ...data, go: data.url === tiles[i].url ? tiles[i].go : undefined };
   } else {
-    tiles.push({ id: 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ...data });
+    tiles.push({ id: newId(), ...data });
+    page.apps = (page.apps || []).filter(a => a.url !== data.url);
   }
   saveTiles();
   render();
@@ -452,6 +509,9 @@ watchdogCloseBtn.addEventListener('click', () => watchdogDialog.close());
 watchdogBtn.addEventListener('click', () => watchdogDialog.showModal());
 editBtn.addEventListener('click', () => setEditing(!editing));
 addBtn.addEventListener('click', () => openDialog(null));
+document.getElementById('empty-btn').addEventListener('click', () => { setEditing(true); if (!(page.apps || []).length) openDialog(null); });
+document.getElementById('hello-btn').addEventListener('click', () => { document.getElementById('hello').hidden = true; savePart({ hello: false }); });
+document.getElementById('joke-off').addEventListener('click', () => { document.getElementById('joke').hidden = true; savePart({ joke: false }); toast('The joke of the day is off your page.', () => { savePart({ joke: true }); loadJoke(); }); });
 
 /* Theme toggle */
 function applyTheme(theme) {
@@ -468,6 +528,7 @@ themeBtn.addEventListener('click', () => {
   const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
   applyTheme(next);
   localStorage.setItem('papastuff-theme', next);
+  savePart({ look: next });
 });
 
 /* Clocks */
@@ -489,9 +550,41 @@ const CLOCK_SVG = (() => {
   </svg>`;
 })();
 
+const clocksEl = document.getElementById('clocks'), clockDialog = document.getElementById('clock-dialog'), clockForm = document.getElementById('clock-form');
+let editingClock = null;
+function renderClocks() {
+  const list = page.clocks || [];
+  clocksEl.innerHTML = list.map((c, i) => `<div class="clock" data-tz="${esc(c.tz)}"><div class="clock-face"></div><div class="clock-text"><p class="clock-city">${esc(c.city)}</p><p class="clock-date">--</p></div>
+    <div class="clock-controls"><button type="button" data-edit="${i}" title="Change" aria-label="Change the clock ${esc(c.city)}">✎</button><button type="button" class="off" data-off="${i}" title="Remove" aria-label="Remove the clock ${esc(c.city)}">×</button></div></div>`).join('')
+    + (editing && list.length < 6 ? '<button type="button" class="clock add-clock" data-edit="-1">+ Add a clock</button>' : '');
+  clocksEl.style.setProperty('--n', Math.max(1, Math.min(3, list.length + (editing && list.length < 6 ? 1 : 0))));
+  updateClocks();
+}
+clocksEl.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.off !== undefined) { const i = Number(b.dataset.off), clocks = [...page.clocks], [gone] = clocks.splice(i, 1); savePart({ clocks }); renderClocks(); return toast(`${gone.city} is off your page.`, () => { const back = [...page.clocks]; back.splice(i, 0, gone); savePart({ clocks: back }); renderClocks(); }); }
+  editingClock = Number(b.dataset.edit); const c = page.clocks[editingClock];
+  const zones = document.getElementById('zones'); if (!zones.childElementCount) zones.append(...(Intl.supportedValuesOf?.('timeZone') || []).map(z => Object.assign(document.createElement('option'), { value: z })));
+  document.getElementById('clock-title').textContent = c ? 'Change this clock' : 'Add a clock';
+  clockForm.elements.tz.value = c?.tz || ''; clockForm.elements.city.value = c?.city || ''; clockForm.elements.tz.setCustomValidity('');
+  clockDialog.showModal();
+});
+document.getElementById('clock-cancel').addEventListener('click', () => clockDialog.close());
+clockForm.elements.tz.addEventListener('input', () => clockForm.elements.tz.setCustomValidity(''));
+clockForm.addEventListener('submit', e => {
+  e.preventDefault();
+  let tz = clockForm.elements.tz.value.trim().replace(/ /g, '_');
+  const known = (Intl.supportedValuesOf?.('timeZone') || []).find(z => z.toLowerCase() === tz.toLowerCase() || z.toLowerCase().endsWith(`/${tz.toLowerCase()}`)); // "Tokyo" is enough
+  tz = known || tz;
+  try { new Intl.DateTimeFormat('en', { timeZone: tz }); } catch { clockForm.elements.tz.setCustomValidity('Choose a time zone from the list, for example Europe/Paris.'); return clockForm.reportValidity(); }
+  const clocks = [...page.clocks], c = { city: clockForm.elements.city.value.trim() || cityOf(tz), tz };
+  if (editingClock >= 0) clocks[editingClock] = c; else clocks.push(c);
+  clockDialog.close(); savePart({ clocks }); renderClocks();
+});
+
 function updateClocks() {
   const now = new Date();
-  document.querySelectorAll('.clock').forEach(el => {
+  document.querySelectorAll('.clock[data-tz]').forEach(el => {
     const tz = el.dataset.tz;
     const face = el.querySelector('.clock-face');
     if (!face.firstChild) face.innerHTML = CLOCK_SVG;
@@ -528,19 +621,7 @@ async function loadJoke() {
   } catch { /* leave the banner hidden */ }
 }
 
-// Only managers change tiles and servers (the server checks it too).
-document.addEventListener('papa-user', e => {
-  const manage = e.detail.level === 'manage' || e.detail.login === false;
-  editBtn.hidden = !manage;
-  document.getElementById('admin-link').hidden = !manage;
-});
-
 initTheme();
-updateClocks();
-loadJoke();
-setInterval(loadJoke, 60 * 60 * 1000);
+loadPage();
+setInterval(() => { if (page.joke !== false) loadJoke(); }, 60 * 60 * 1000);
 setInterval(updateClocks, 1000);
-
-loadTiles();
-loadServers();
-setInterval(loadServers, SERVERS_REFRESH_MS);
