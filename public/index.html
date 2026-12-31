@@ -32,7 +32,7 @@
         <span>Tailscale</span>
       </a>
       <button id="theme-btn" class="icon-btn" title="Toggle light / dark mode">🌙</button>
-      <button id="add-btn"  class="icon-btn" title="Add tile" hidden>+ Add</button>
+      <button id="add-btn"  class="icon-btn" title="Add apps or websites" hidden>+ Add</button>
       <button id="watchdog-btn" class="icon-btn" hidden data-manage title="Watchdog status">🔧</button>
       <a href="/admin.html" id="admin-link" class="icon-btn" hidden data-manage title="Admin — app versions and upgrades">Admin</a>
       <button id="edit-btn" class="icon-btn" title="Change your page">Edit</button>
@@ -40,7 +40,7 @@
   </header>
 
   <section class="hello" id="hello" hidden>
-    <div><b id="hello-name"></b> Press Edit to add your own links, move them or take them off. Nobody else sees what you change.</div>
+    <div><b id="hello-name"></b> Press “Add apps” to put more on it, and Edit to move things or take them off. Nobody else sees what you change.</div>
     <button id="hello-btn" class="icon-btn">Got it</button>
   </section>
 
@@ -52,12 +52,15 @@
     <button type="button" class="off" id="joke-off" title="Take it off my page" aria-label="Take the joke of the day off my page">×</button>
   </section>
 
+  <div class="clock-options" id="clock-options">
+    <div role="group" aria-label="Clocks"><span>Clocks</span><button type="button" data-face="analog">Analog</button><button type="button" data-face="digital">Digital</button></div>
+    <div role="group" aria-label="Temperature"><span>Temperature</span><button type="button" data-units="F">°F</button><button type="button" data-units="C">°C</button></div>
+  </div>
   <section class="clocks" id="clocks" aria-label="Clocks"></section>
 
   <main>
-    <div id="more" class="more" hidden></div>
     <div id="grid" class="grid"></div>
-    <p id="empty" class="empty" hidden>Your page is empty. <button id="empty-btn" class="icon-btn">Add something</button></p>
+    <p id="empty" class="empty" hidden>Your page is empty.</p>
 
     <section class="server-status-section" id="servers-section" hidden>
       <div class="section-header">
@@ -75,12 +78,31 @@
     </section>
   </main>
 
+  <!-- Add apps -->
+  <dialog id="apps-dialog" aria-labelledby="apps-title">
+    <h2 id="apps-title">Add to your page</h2>
+    <div id="apps-list" class="apps-list"></div>
+    <p id="apps-none" hidden>All the apps you can open are on your page.</p>
+    <p class="hint" id="apps-hint">Every app is your choice. <a id="apps-profile" href="#">Your profile</a> shows your accounts for films and photos. For other apps, ask the administrator.</p>
+    <div class="dialog-actions">
+      <button type="button" id="apps-link">Add a website…</button>
+      <button type="button" id="apps-done" class="primary">Done</button>
+    </div>
+  </dialog>
+
   <!-- Add / Edit tile dialog -->
   <dialog id="tile-dialog">
     <form method="dialog" id="tile-form">
       <h2 id="dialog-title">Add tile</h2>
       <label>Name<input name="name" required maxlength="40" /></label>
       <label>URL<input name="url" type="url" required placeholder="https://example.com" /></label>
+      <div class="find">
+        <label for="logo-words">Which logo? Say it in your own words</label>
+        <div class="find-row"><input id="logo-words" maxlength="150" placeholder="excel logo" autocomplete="off" enterkeyhint="search" /><button type="button" id="logo-find">Find it</button></div>
+        <p class="hint" id="logo-say" role="status" hidden></p>
+        <div class="logo-choices" id="logo-choices" role="group" aria-label="Logos found" hidden></div>
+        <button type="button" class="linkish" id="logo-more" hidden>Look further</button>
+      </div>
       <label>Color<input name="color" type="color" value="#4051b5" /></label>
       <label>Icon
         <select name="icon">
@@ -115,6 +137,7 @@
       <h2 id="clock-title">Add a clock</h2>
       <label>Time zone<input name="tz" list="zones" required placeholder="Europe/Paris" autocomplete="off" /></label>
       <label>Name on your page<input name="city" maxlength="40" placeholder="Paris" autocomplete="off" /></label>
+      <label>Town for the weather (only if it is another one)<input name="place" maxlength="80" placeholder="Lyon, or Portland, Maine" autocomplete="off" /></label>
       <datalist id="zones"></datalist>
       <div class="dialog-actions">
         <button type="button" id="clock-cancel">Cancel</button>

@@ -612,6 +612,7 @@ dialog input[type="color"] { padding: 2px; height: 36px; cursor: pointer; }
   border: 1px solid var(--border);
   background: center / cover no-repeat var(--code-bg);
 }
+.pic-preview.whole { background-size: auto 80%; background-color: #fff; }
 .pic-preview[hidden] { display: none; }
 dialog textarea { resize: vertical; }
 dialog { max-height: 92vh; overflow-y: auto; }
@@ -692,3 +693,55 @@ body.editing .clock-controls, body.editing .joke .off { display: flex; align-ite
 .toast button { padding: 6px 4px; border: 0; background: none; color: #ffc83d; font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
 @media (max-width: 720px) { .clocks { grid-template-columns: 1fr; } .hello { margin: 0 16px 16px; flex-direction: column; align-items: flex-start; } }
 @media (prefers-reduced-motion: reduce) { body.editing .tile { animation: none; } }
+
+/* Add apps: the last tile of the page, and its list */
+.add-tile { font: inherit; font-weight: 600; background: none; border-style: dashed; border-color: var(--border-strong); color: var(--text-muted); }
+.add-tile::before { display: none; }
+.add-tile:hover, .add-tile:focus-visible { color: var(--text); border-color: var(--accent); }
+.add-tile .plus { font-size: 44px; line-height: 1; font-weight: 300; }
+body.editing .add-tile { animation: none; cursor: pointer; }
+.apps-list { display: grid; gap: 8px; margin: 14px 0; }
+.apps-list button, .apps-list a { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 14px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--bg); color: var(--text); font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
+.apps-list button:hover:not(:disabled), .apps-list a:hover { border-color: var(--accent); }
+.apps-list button:disabled { cursor: default; opacity: 0.75; }
+.apps-list img { width: 32px; height: 32px; object-fit: contain; }
+.apps-list a { text-decoration: none; }
+.apps-list .what { margin-left: auto; font-weight: 400; }
+#apps-dialog a { color: inherit; }
+
+/* A logo from a description */
+.find { display: flex; flex-direction: column; gap: 6px; }
+.find-row { display: flex; gap: 8px; }
+.find-row input { flex: 1; min-width: 0; }
+.find-row button { flex: none; padding: 8px 14px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.find-row button:disabled { opacity: 0.6; cursor: default; }
+.logo-choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)); gap: 8px; max-height: 196px; overflow-y: auto; padding: 2px; }
+.logo-choices[hidden] { display: none; }
+.logo-choices button { aspect-ratio: 1; padding: 8px; border: 2px solid #c3ccda; border-radius: 10px; background: #dbe1ea; cursor: pointer; }
+.logo-choices button:hover { border-color: #8f9bb3; }
+.logo-choices button[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.logo-choices img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.linkish { align-self: flex-start; padding: 4px 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 13px; text-decoration: underline; cursor: pointer; }
+.linkish[hidden] { display: none; }
+
+/* Clocks with hands or digits, and the weather */
+button.clock-face { padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; border-radius: 50%; }
+button.clock-face.digital { width: auto; height: auto; padding: 12px 14px; border: 1.5px solid #dfe4ec; border-radius: 14px; background: #fff; color: #1d2330; box-shadow: 0 2px 4px rgba(29, 35, 48, 0.16); font-size: 32px; font-weight: 700; line-height: 1; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.clock-face.digital small { margin-left: 5px; font-size: 13px; font-weight: 600; letter-spacing: 0; }
+.clock.night .clock-face.digital { border-color: #2e3a5c; background: #1c2541; color: #e9eefc; }
+.clock-face:focus-visible, .clock-weather button:focus-visible, .clock-options button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.clock-text { min-width: 0; }
+.clock-weather { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin: 6px 0 0; font-size: 13px; color: var(--text); }
+.clock-weather button { padding: 0; border: 0; background: none; color: inherit; font: inherit; font-size: 16px; font-weight: 700; white-space: nowrap; cursor: pointer; }
+.clock-weather .range { flex-basis: 100%; font-size: 12px; color: var(--text-muted); white-space: pre; }
+.clock-options { display: none; flex-wrap: wrap; justify-content: flex-end; gap: 10px 22px; max-width: 1400px; margin: 0 auto 10px; padding: 0 32px; font-size: 14px; }
+body.editing .clock-options { display: flex; }
+.clock-options div { display: flex; align-items: center; }
+.clock-options span { margin-right: 10px; color: var(--text-muted); }
+.clock-options button { min-height: 36px; padding: 6px 14px; border: 1px solid var(--border-strong); background: var(--bg-elev); color: var(--text); font: inherit; cursor: pointer; }
+.clock-options button:first-of-type { border-radius: 9px 0 0 9px; }
+.clock-options button:last-of-type { border-left: 0; border-radius: 0 9px 9px 0; }
+.clock-options button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+@media (max-width: 480px) { .clock-options { justify-content: flex-start; padding: 0 16px; } }
+@media (min-width: 721px) and (max-width: 1100px) { .clock { flex-direction: column; gap: 10px; } .clock-text { text-align: center; } .clock-weather { justify-content: center; } }
+body.editing .clock:not(.add-clock) { padding-top: 48px; }

@@ -83,7 +83,7 @@ async function loadPage() {
   document.getElementById('servers-section').hidden = !page.servers;
   if (page.servers && !serverTimer) { loadServers(); serverTimer = setInterval(loadServers, SERVERS_REFRESH_MS); }
   if (page.joke !== false) loadJoke();
-  renderClocks();
+  renderClocks(); loadWeather();
   render();
 }
 let serverTimer = null;
@@ -304,12 +304,17 @@ function updatePreview(input, previewId) {
   const el = document.getElementById(previewId);
   const url = input.value.trim();
   el.style.backgroundImage = url ? cssUrl(url) : '';
+  el.classList.toggle('whole', isLogo(url)); // a logo is shown whole, like on the tile
   el.hidden = !url;
 }
 
+const isLogo = url => /(\.svg|-logo\.\w+)(\?|$)/i.test(url);
+// Whether an address really is a picture. A link to a page is not one, and would leave the tile empty.
+const loads = url => new Promise(r => { const i = new Image(); i.onload = () => r(true); i.onerror = () => r(false); i.src = expandUrl(url); });
+
 function render() {
   grid.innerHTML = '';
-  renderMore();
+  document.getElementById('empty').hidden = tiles.length > 0;
   for (const t of tiles) {
     const a = document.createElement('a');
     a.className = 'tile';
@@ -326,12 +331,17 @@ function render() {
       photo.className = 'photo';
       // A logo as the picture (an .svg, or a file named *-logo.*) is shown
       // whole on white, not cropped.
-      if (/(\.svg|-logo\.\w+)(\?|$)/i.test(t.image)) {
+      if (isLogo(t.image)) {
         photo.classList.add('logo-pic');
         a.classList.add('logo-tile');
       }
       photo.style.backgroundImage = cssUrl(t.image);
       a.appendChild(photo);
+      loads(t.image).then(ok => { // then the logo takes its place, or the plain tile
+        if (ok) return;
+        if (t.logo && t.logo !== t.image) { photo.style.backgroundImage = cssUrl(t.logo); photo.classList.add('logo-pic'); a.classList.add('logo-tile'); }
+        else { photo.remove(); a.classList.remove('has-image', 'logo-tile'); a.querySelector('.icon').style.background = `linear-gradient(135deg, ${t.color || '#4051b5'}, rgba(255,255,255,0.12))`; }
+      });
     }
 
     const icon = document.createElement('div');
@@ -422,6 +432,7 @@ function render() {
     grid.appendChild(a);
   }
   grid.querySelectorAll('.tile').forEach(el => el.draggable = editing);
+  grid.append(addTile());
 }
 
 function setEditing(on) {
@@ -432,13 +443,12 @@ function setEditing(on) {
   addBtn.hidden = !on;
   addServerBtn.hidden = !on;
   renderClocks();
-  renderMore();
-  grid.querySelectorAll('.tile').forEach(el => el.draggable = on);
+  grid.querySelectorAll('a.tile').forEach(el => el.draggable = on);
 }
 
 function openDialog(tile) {
   editingId = tile ? tile.id : null;
-  dialogTitle.textContent = tile ? 'Edit tile' : 'Add tile';
+  dialogTitle.textContent = tile ? 'Edit tile' : 'Add a website';
   form.elements.name.value  = tile?.name  || '';
   form.elements.url.value   = tile?.url   || '';
   form.elements.color.value = tile?.color || '#4051b5';
@@ -446,9 +456,47 @@ function openDialog(tile) {
   form.elements.image.value = tile?.image || '';
   form.elements.logo.value  = tile?.logo  || '';
   updatePreview(form.elements.image, 'tile-preview');
+  resetLogos();
   dialog.showModal();
   setTimeout(() => form.elements.name.focus(), 0);
 }
+
+// A logo from a description. The best one is used at once; the others are one click away. Nothing counts before "Save".
+const logoWords = document.getElementById('logo-words'), logoFind = document.getElementById('logo-find'), logoSay = document.getElementById('logo-say'), logoChoices = document.getElementById('logo-choices'), logoMore = document.getElementById('logo-more');
+let logoRound = 0;
+const sayLogo = t => { logoSay.textContent = t; logoSay.hidden = !t; };
+function resetLogos() { logoRound++; logoWords.value = ''; logoFind.disabled = false; sayLogo(''); logoChoices.hidden = logoMore.hidden = true; logoChoices.replaceChildren(); }
+async function useLogo(l, button) {
+  const { logo, image } = form.elements, was = image.value.trim();
+  const both = () => { image.value = l.logo; updatePreview(image, 'tile-preview'); }, round = logoRound, own = was && was !== logo.value.trim() && !isLogo(was);
+  if (!own) both();
+  logo.value = l.logo;
+  for (const b of logoChoices.children) b.setAttribute('aria-pressed', b === button);
+  // a photo that somebody chose stays; an address that shows no picture gives way to the logo
+  if (own && !await loads(was) && round === logoRound && logo.value === l.logo && image.value.trim() === was) both();
+}
+async function findLogo(more) {
+  const words = logoWords.value.trim() || form.elements.name.value.trim(), round = ++logoRound;
+  if (!words) { sayLogo('Describe the logo first, for example “excel logo”.'); return logoWords.focus(); }
+  logoFind.disabled = true; logoMore.hidden = true; sayLogo('Looking…');
+  const res = await fetch(`/api/logos?${new URLSearchParams({ q: words, ...(more ? { more: 1 } : {}) })}`).catch(() => null), got = await res?.json().catch(() => null);
+  if (round !== logoRound) return; // the window was closed, or another search began
+  logoFind.disabled = false;
+  if (!res?.ok || !got?.logos || got.trouble) return sayLogo(got?.error || 'The search didn’t work. Try again in a moment.');
+  logoMore.hidden = !!more;
+  if (!got.logos.length) { logoChoices.hidden = true; return sayLogo(`Nothing found for “${words}”. Try the name of the program.`); }
+  logoChoices.replaceChildren(...got.logos.map(l => {
+    const b = document.createElement('button'), i = document.createElement('img'); b.type = 'button'; b.title = l.name; b.setAttribute('aria-label', l.name); i.src = l.logo; i.alt = '';
+    i.onerror = () => b.remove(); b.append(i); b.onclick = () => { useLogo(l, b); sayLogo(`${l.name} is chosen.`); }; return b;
+  }));
+  logoChoices.hidden = false;
+  if (more || !got.logos[0].sure) return sayLogo(more ? 'Choose one.' : 'These may fit. Choose one, or try the name of the program.');
+  useLogo(got.logos[0], logoChoices.firstChild);
+  sayLogo(got.logos.length > 1 ? `${got.logos[0].name} is chosen. Not the right one? Choose another.` : `${got.logos[0].name} is chosen.`);
+}
+logoFind.addEventListener('click', () => findLogo());
+logoMore.addEventListener('click', () => findLogo(true));
+logoWords.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); if (!logoFind.disabled) findLogo(); } });
 
 function removeTile(id) {
   const i = tiles.findIndex(t => t.id === id);
@@ -459,20 +507,37 @@ function removeTile(id) {
   toast(`${gone.name} is off your page.`, () => { tiles.splice(Math.min(i, tiles.length), 0, gone); saveTiles(); render(); });
 }
 
-// While editing: the apps this person may open that are not on the page.
-function renderMore() {
-  const el = document.getElementById('more');
-  const left = (page.apps || []).filter(a => !tiles.some(t => t.url === a.url || t.name.trim().toLowerCase() === a.name.toLowerCase()));
-  el.replaceChildren(...left.map(a => {
-    const b = document.createElement('button'); b.type = 'button'; b.className = 'icon-btn';
+// The apps this person may open and that are not on the page yet, one click each. The last tile of the page opens it.
+const appsDialog = document.getElementById('apps-dialog');
+async function openApps() {
+  const res = await fetch('/api/page').catch(() => null), got = res?.ok ? await res.json().catch(() => null) : null; // an account may have become ready
+  if (!got) return toast('PapaStuff doesn’t answer right now.');
+  page.apps = got.apps; tiles = page.tiles = got.tiles; render();
+  const more = got.profile ? got.more || [] : [];
+  document.getElementById('apps-list').replaceChildren(...page.apps.map(a => {
+    const b = document.createElement('button'), name = document.createElement('span'), what = document.createElement('span');
+    b.type = 'button'; name.textContent = a.name; what.className = 'what'; what.textContent = '+ Add';
     if (a.logo) { const i = document.createElement('img'); i.src = a.logo; i.alt = ''; b.append(i); }
-    b.append(`+ ${a.name}`);
-    b.onclick = () => { tiles.push({ ...a, id: tiles.some(t => t.id === a.id) ? newId() : a.id }); saveTiles(); render(); };
+    b.append(name, what);
+    b.onclick = () => { b.disabled = true; what.textContent = '✓ Added'; tiles.push({ ...a, id: tiles.some(t => t.id === a.id) ? newId() : a.id }); saveTiles(); render(); };
     return b;
+  }), ...more.map(a => { // needs an account first: one form on the profile
+    const l = document.createElement('a'), i = document.createElement('img'), name = document.createElement('span'), what = document.createElement('span');
+    l.href = `${got.profile}?add=${encodeURIComponent(a.id)}#apps`; i.src = `/img/${encodeURIComponent(a.id)}.svg`; i.alt = ''; name.textContent = a.name; what.className = 'what'; what.textContent = 'Set up →';
+    l.append(i, name, what); return l;
   }));
-  el.hidden = !editing || !left.length;
-  if (left.length) el.prepend('Also yours: ');
-  document.getElementById('empty').hidden = tiles.length > 0;
+  document.getElementById('apps-none').hidden = page.apps.length + more.length > 0;
+  document.getElementById('apps-hint').hidden = !got.profile;
+  document.getElementById('apps-profile').href = got.profile || '#';
+  if (!appsDialog.open) appsDialog.showModal();
+}
+document.getElementById('apps-done').addEventListener('click', () => appsDialog.close());
+document.getElementById('apps-link').addEventListener('click', () => { appsDialog.close(); openDialog(null); });
+function addTile() {
+  const b = document.createElement('button'); b.type = 'button'; b.className = 'tile add-tile'; b.id = 'add-tile';
+  b.innerHTML = '<span class="plus" aria-hidden="true">+</span><span>Add apps</span>';
+  b.onclick = openApps;
+  return b;
 }
 const newId = () => 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
@@ -493,7 +558,6 @@ form.addEventListener('submit', (e) => {
     if (i >= 0) tiles[i] = { ...tiles[i], ...data, go: data.url === tiles[i].url ? tiles[i].go : undefined };
   } else {
     tiles.push({ id: newId(), ...data });
-    page.apps = (page.apps || []).filter(a => a.url !== data.url);
   }
   saveTiles();
   render();
@@ -508,8 +572,7 @@ serverForm.elements.image.addEventListener('input', () => updatePreview(serverFo
 watchdogCloseBtn.addEventListener('click', () => watchdogDialog.close());
 watchdogBtn.addEventListener('click', () => watchdogDialog.showModal());
 editBtn.addEventListener('click', () => setEditing(!editing));
-addBtn.addEventListener('click', () => openDialog(null));
-document.getElementById('empty-btn').addEventListener('click', () => { setEditing(true); if (!(page.apps || []).length) openDialog(null); });
+addBtn.addEventListener('click', openApps);
 document.getElementById('hello-btn').addEventListener('click', () => { document.getElementById('hello').hidden = true; savePart({ hello: false }); });
 document.getElementById('joke-off').addEventListener('click', () => { document.getElementById('joke').hidden = true; savePart({ joke: false }); toast('The joke of the day is off your page.', () => { savePart({ joke: true }); loadJoke(); }); });
 
@@ -554,19 +617,50 @@ const clocksEl = document.getElementById('clocks'), clockDialog = document.getEl
 let editingClock = null;
 function renderClocks() {
   const list = page.clocks || [];
-  clocksEl.innerHTML = list.map((c, i) => `<div class="clock" data-tz="${esc(c.tz)}"><div class="clock-face"></div><div class="clock-text"><p class="clock-city">${esc(c.city)}</p><p class="clock-date">--</p></div>
+  clocksEl.innerHTML = list.map((c, i) => `<div class="clock" data-tz="${esc(c.tz)}"><button type="button" class="clock-face ${digital() ? 'digital' : ''}" data-turn title="${digital() ? 'Show with hands' : 'Show with digits'}" aria-label="${esc(c.city)}: ${digital() ? 'show with hands' : 'show with digits'}"></button><div class="clock-text"><p class="clock-city">${esc(c.city)}</p><p class="clock-date">--</p><p class="clock-weather" hidden></p></div>
     <div class="clock-controls"><button type="button" data-edit="${i}" title="Change" aria-label="Change the clock ${esc(c.city)}">✎</button><button type="button" class="off" data-off="${i}" title="Remove" aria-label="Remove the clock ${esc(c.city)}">×</button></div></div>`).join('')
     + (editing && list.length < 6 ? '<button type="button" class="clock add-clock" data-edit="-1">+ Add a clock</button>' : '');
   clocksEl.style.setProperty('--n', Math.max(1, Math.min(3, list.length + (editing && list.length < 6 ? 1 : 0))));
-  updateClocks();
+  for (const b of document.querySelectorAll('#clock-options button')) b.setAttribute('aria-pressed', b.dataset.face ? b.dataset.face === (page.face || 'analog') : b.dataset.units === units());
+  updateClocks(); showWeather();
+}
+// Hands or digits, °F or °C: for all clocks at once. Also with a click on a clock or on a temperature.
+const digital = () => page.face === 'digital', units = () => page.units || (/-(US|LR|MM|BS|BZ|KY|PW)$/i.test(navigator.language) ? 'F' : 'C');
+const choose = part => { savePart(part); renderClocks(); };
+document.getElementById('clock-options').addEventListener('click', e => { const b = e.target.closest('button'); if (b) choose(b.dataset.face ? { face: b.dataset.face } : { units: b.dataset.units }); });
+
+// Weather codes of the World Meteorological Organization: up to this number, a picture for day and night, and words.
+const SKY = [[0, '☀️', '🌙', 'Clear'], [1, '🌤️', '🌙', 'Mostly clear'], [2, '⛅', '☁️', 'Partly cloudy'], [3, '☁️', '☁️', 'Cloudy'], [48, '🌫️', '🌫️', 'Fog'], [57, '🌦️', '🌧️', 'Drizzle'], [65, '🌧️', '🌧️', 'Rain'], [67, '🌧️', '🌧️', 'Freezing rain'], [77, '🌨️', '🌨️', 'Snow'], [82, '🌦️', '🌧️', 'Showers'], [86, '🌨️', '🌨️', 'Snow showers'], [99, '⛈️', '⛈️', 'Thunderstorm']];
+let sky = { key: '', list: [] };
+const skyKey = () => JSON.stringify(page.clocks || []);
+async function loadWeather() {
+  const key = skyKey(); if (!page.clocks?.length) return;
+  const res = await fetch(`/api/weather?${new URLSearchParams({ tz: page.clocks[0].tz })}`).catch(() => null), list = res?.ok ? await res.json().catch(() => null) : null;
+  if (key !== skyKey() || !Array.isArray(list) || list.length !== page.clocks.length) return;
+  sky = { key, list: list.map((w, i) => (w.trouble && sky.key === key && sky.list[i]?.temp !== undefined && Date.now() - sky.at < 3 * 3600e3 ? sky.list[i] : w)), at: list.some(w => w.temp !== undefined) ? Date.now() : sky.at }; showWeather();
+}
+function showWeather() {
+  const deg = c => Math.round(units() === 'F' ? c * 9 / 5 + 32 : c);
+  clocksEl.querySelectorAll('.clock-weather').forEach((el, i) => {
+    const w = sky.key === skyKey() ? sky.list[i] : null, c = page.clocks[i]; el.replaceChildren(); el.hidden = !w; el.removeAttribute('title');
+    if (!w) return;
+    if (w.temp === undefined) { el.textContent = w.none ? (c.place ? `No weather found for “${c.place}”` : 'Weather: add a town with Edit') : 'No weather right now'; return; }
+    const [, day, night, words] = SKY.find(s => w.code <= s[0]) || SKY.at(-1), t = document.createElement('button'), what = document.createElement('span'), range = document.createElement('span');
+    t.type = 'button'; t.dataset.degrees = ''; t.textContent = `${w.day ? day : night} ${deg(w.temp)}°${units()}`; t.title = units() === 'F' ? 'Show in °C' : 'Show in °F';
+    const other = w.place.toLowerCase() !== c.city.toLowerCase(); what.textContent = other ? `${words} in ${w.place}` : words; // a clock called "Mom": say which town this is
+    range.className = 'range'; range.textContent = `↑ ${deg(w.high)}°  ↓ ${deg(w.low)}°`; range.title = 'Highest and lowest today';
+    el.append(t, what, range);
+  });
 }
 clocksEl.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
-  if (b.dataset.off !== undefined) { const i = Number(b.dataset.off), clocks = [...page.clocks], [gone] = clocks.splice(i, 1); savePart({ clocks }); renderClocks(); return toast(`${gone.city} is off your page.`, () => { const back = [...page.clocks]; back.splice(i, 0, gone); savePart({ clocks: back }); renderClocks(); }); }
+  if (b.dataset.turn !== undefined) return choose({ face: digital() ? 'analog' : 'digital' });
+  if (b.dataset.degrees !== undefined) return choose({ units: units() === 'F' ? 'C' : 'F' });
+  if (b.dataset.off !== undefined) { const i = Number(b.dataset.off), clocks = [...page.clocks], [gone] = clocks.splice(i, 1); changeClocks(clocks); return toast(`${gone.city} is off your page.`, () => { const back = [...page.clocks]; back.splice(i, 0, gone); changeClocks(back); }); }
   editingClock = Number(b.dataset.edit); const c = page.clocks[editingClock];
   const zones = document.getElementById('zones'); if (!zones.childElementCount) zones.append(...(Intl.supportedValuesOf?.('timeZone') || []).map(z => Object.assign(document.createElement('option'), { value: z })));
   document.getElementById('clock-title').textContent = c ? 'Change this clock' : 'Add a clock';
-  clockForm.elements.tz.value = c?.tz || ''; clockForm.elements.city.value = c?.city || ''; clockForm.elements.tz.setCustomValidity('');
+  clockForm.elements.tz.value = c?.tz || ''; clockForm.elements.city.value = c?.city || ''; clockForm.elements.place.value = c?.place || ''; clockForm.elements.tz.setCustomValidity('');
   clockDialog.showModal();
 });
 document.getElementById('clock-cancel').addEventListener('click', () => clockDialog.close());
@@ -577,25 +671,31 @@ clockForm.addEventListener('submit', e => {
   const known = (Intl.supportedValuesOf?.('timeZone') || []).find(z => z.toLowerCase() === tz.toLowerCase() || z.toLowerCase().endsWith(`/${tz.toLowerCase()}`)); // "Tokyo" is enough
   tz = known || tz;
   try { new Intl.DateTimeFormat('en', { timeZone: tz }); } catch { clockForm.elements.tz.setCustomValidity('Choose a time zone from the list, for example Europe/Paris.'); return clockForm.reportValidity(); }
-  const clocks = [...page.clocks], c = { city: clockForm.elements.city.value.trim() || cityOf(tz), tz };
+  const clocks = [...page.clocks], c = { city: clockForm.elements.city.value.trim() || cityOf(tz), tz, ...(clockForm.elements.place.value.trim() ? { place: clockForm.elements.place.value.trim() } : {}) };
   if (editingClock >= 0) clocks[editingClock] = c; else clocks.push(c);
-  clockDialog.close(); savePart({ clocks }); renderClocks();
+  clockDialog.close(); changeClocks(clocks);
 });
+async function changeClocks(clocks) { const saved = savePart({ clocks }); renderClocks(); await saved; loadWeather(); }
 
 function updateClocks() {
   const now = new Date();
   document.querySelectorAll('.clock[data-tz]').forEach(el => {
     const tz = el.dataset.tz;
     const face = el.querySelector('.clock-face');
-    if (!face.firstChild) face.innerHTML = CLOCK_SVG;
+    if (!digital() && !face.firstChild) face.innerHTML = CLOCK_SVG;
     const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
       hour: 'numeric', minute: 'numeric', second: 'numeric', hourCycle: 'h23', timeZone: tz
     }).formatToParts(now).map(p => [p.type, Number(p.value)]));
     const { hour: h, minute: m, second: sec } = parts;
-    const set = (cls, deg) => face.querySelector(cls).setAttribute('transform', `rotate(${deg} 50 50)`);
-    set('.hour', (h % 12) * 30 + m * 0.5);
-    set('.minute', m * 6 + sec * 0.1);
-    set('.second', sec * 6);
+    if (digital()) {
+      const p = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', timeZone: tz }).formatToParts(now), half = p.find(x => x.type === 'dayPeriod')?.value || '', digits = p.filter(x => x.type !== 'dayPeriod').map(x => x.value).join('').trim();
+      if (face.dataset.now !== digits + half) { face.dataset.now = digits + half; face.textContent = digits; if (half) face.append(Object.assign(document.createElement('small'), { textContent: half })); }
+    } else {
+      const set = (cls, deg) => face.querySelector(cls).setAttribute('transform', `rotate(${deg} 50 50)`);
+      set('.hour', (h % 12) * 30 + m * 0.5);
+      set('.minute', m * 6 + sec * 0.1);
+      set('.second', sec * 6);
+    }
     el.classList.toggle('night', h < 7 || h >= 19);
     const time = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz }).format(now);
     el.title = `${el.querySelector('.clock-city').textContent}: ${time}`;
@@ -622,6 +722,8 @@ async function loadJoke() {
 }
 
 initTheme();
-loadPage();
+loadPage().then(() => { if (location.hash === '#add') { history.replaceState(null, '', location.pathname); openApps(); } }); // the links in PapaLogin
 setInterval(() => { if (page.joke !== false) loadJoke(); }, 60 * 60 * 1000);
 setInterval(updateClocks, 1000);
+setInterval(loadWeather, 15 * 60 * 1000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - (sky.at || 0) > 15 * 60 * 1000) loadWeather(); }); // a laptop that slept

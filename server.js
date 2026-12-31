@@ -6,6 +6,8 @@ import { fileURLToPath } from 'url';
 import { execFile, spawn } from 'child_process';
 import { promisify } from 'util';
 import { createRequire } from 'module';
+import { logoFinder } from './logos.js';
+import { weatherFinder } from './weather.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -16,7 +18,7 @@ const papa = require('./papa-auth.cjs').create({
   app: 'papastuff', version, people: true,
   view: [['POST', '/api/open'], ['PUT', '/api/tiles'], ['PUT', '/api/page']],
   manage: [['*', /^\/api\/servers\/./], ['*', /^\/api\/admin(\/|$)/], ['*', '/admin.html'], ['*', /^\/file-analysis(\/|$)/]],
-  features: [['PUT', '/api/tiles', 'Edit the tiles'], ['PUT', '/api/servers/config', 'Edit the servers'], ['POST', /^\/api\/admin\/apps\/[^/]+\/upgrade$/, 'Upgrade an app']]
+  features: [['PUT', '/api/tiles', 'Edit the tiles'], ['GET', '/api/logos', 'Find a logo'], ['PUT', '/api/servers/config', 'Edit the servers'], ['POST', /^\/api\/admin\/apps\/[^/]+\/upgrade$/, 'Upgrade an app']]
 });
 const PORT = parseInt(process.env.PORT || '80', 10);
 const DATA = process.env.PAPASTUFF_DATA || path.join(__dirname, 'data');      // people/<number of the person>/page.json
@@ -82,7 +84,7 @@ function saveFile(file, value) {
 /* ---------- Everybody's own page ---------- */
 
 // How the apps look as a tile. Their addresses come from PapaLogin, which knows what each person may open.
-const LOOKS = { papastreams: '#e91e63', paparecipes: '#ad1230', papabookmarks: '#4051b5', papaframe: '#ff9800', papamonitor: '#2196f3', papabackup: '#4051b5', papasecurity: '#4051b5', jellyfin: '#7c4dff', immich: '#4051b5' };
+const LOOKS = { papastreams: '#e91e63', paparecipes: '#ad1230', papabookmarks: '#4051b5', papaframe: '#ff9800', papamonitor: '#2196f3', papabackup: '#4051b5', papasecurity: '#4051b5', jellyfin: '#7c4dff', immich: '#4051b5', qbittorrent: '#2f67ba' };
 const TOOLS = ['papamonitor', 'papabackup', 'papasecurity']; // not on a new page unless asked for
 function appTiles(req) {
   const host = String(req.headers.host || '').replace(/:\d+$/, '');
@@ -91,6 +93,7 @@ function appTiles(req) {
     return { id: `app-${a.id}`, name: a.name, url, icon: 'link', color: LOOKS[a.icon] || '#4051b5', ...(pic ? { image: pic, logo: pic } : {}), app: a.icon };
   });
 }
+const hostOf = req => String(req.headers.host || '').replace(/:\d+$/, '');
 const keepTile = t => keep(t, ['id', 'name', 'url', 'icon', 'color', 'image', 'logo']);
 const same = (t, a, host) => t.name.trim().toLowerCase() === a.name.toLowerCase() || [t, a].map(x => x.url.replace(/\{host\}/g, host).replace(/\/$/, '').toLowerCase()).reduce((x, y) => x === y);
 // PapaLogin can know a longer address that opens a service without its own login (Immich). The tile keeps the short one.
@@ -105,12 +108,33 @@ function oldPage() {
   let tiles; try { tiles = JSON.parse(fs.readFileSync(OLD_TILES, 'utf8')); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
   return { tiles, clocks: [{ city: 'Seattle', tz: 'America/Los_Angeles' }, { city: 'New York', tz: 'America/New_York' }, { city: 'Marseille', tz: 'Europe/Paris' }], look: null, joke: true, hello: false };
 }
+// Films and photos can be picked on the welcome page before their account is ready. They come to the page once it is.
+const notYet = req => (req.papa.start?.apps || []).filter(a => !appTiles(req).some(t => t.app === a));
+function arrived(req, page) {
+  const who = req.papa;
+  if (who.service || who.offline || !who.start?.apps || page.later && !page.later.length) return page;
+  const later = notYet(req), here = appTiles(req).filter(t => page.later?.includes(t.app)), host = hostOf(req);
+  if (page.later && !here.length) return page;
+  const next = { ...page, later: page.later ? page.later.filter(a => later.includes(a)) : later, tiles: [...page.tiles, ...here.filter(t => !page.tiles.some(x => same(x, t, host))).map(keepTile)] };
+  savePage(who, next);
+  return next;
+}
+// Films or photos added later on the profile come to the page too, one time each, once the account is ready.
+function chosen(req, page) {
+  const who = req.papa, added = who.start?.added, ready = appTiles(req), host = hostOf(req);
+  if (!added || who.service || who.offline) return page;
+  const now = Object.entries(added).filter(([a, t]) => t > (page.added?.[a] || 0) && ready.some(r => r.app === a));
+  if (!now.length) return page;
+  const next = { ...page, added: { ...page.added, ...Object.fromEntries(now) }, tiles: [...page.tiles, ...ready.filter(t => now.some(([a]) => a === t.app) && !page.tiles.some(x => same(x, t, host))).map(keepTile)] };
+  savePage(who, next);
+  return next;
+}
 function pageOf(req) {
   const who = req.papa;
   papa.adopt(DATA, who, dir => { const old = oldPage(); if (old && !fs.existsSync(path.join(dir, 'page.json'))) saveFile(path.join(dir, 'page.json'), old); });
-  try { return JSON.parse(fs.readFileSync(pageFile(who), 'utf8')); } catch (e) { if (e.code !== 'ENOENT') throw e; } // a damaged page is said, never replaced by an empty one
+  try { return chosen(req, arrived(req, JSON.parse(fs.readFileSync(pageFile(who), 'utf8')))); } catch (e) { if (e.code !== 'ENOENT') throw e; } // a damaged page is said, never replaced by an empty one
   const wanted = who.start?.apps, tiles = appTiles(req).filter(t => (wanted ? wanted.includes(t.app) : !TOOLS.includes(t.app))).map(keepTile);
-  const page = { tiles, clocks: null, look: who.start?.look || null, joke: true, hello: true }; // no clocks: the browser fills in the time zone it is in
+  const page = { tiles, later: notYet(req), clocks: null, look: who.start?.look || null, joke: true, hello: true }; // no clocks: the browser fills in the time zone it is in
   if (who.service || who.offline) return page; // somebody else asks, or not all is known: don't write down a first page
   savePage(who, page);
   return page;
@@ -151,21 +175,40 @@ const manager = req => req.papa.level === 'manage';
 const seesServers = req => manager(req) || req.papa.user === 'pagecheck';
 app.get('/api/page', (req, res) => {
   const page = pageOf(req);
-  res.json({ ...page, tiles: quick(req, page.tiles), name: req.papa.name, manage: manager(req), servers: seesServers(req), apps: appTiles(req).filter(t => !page.tiles.some(x => same(x, t, String(req.headers.host || '').replace(/:\d+$/, '')))).map(keepTile) });
+  res.json({ ...page, tiles: quick(req, page.tiles), name: req.papa.name, manage: manager(req), servers: seesServers(req), profile: papa.loginUrl(req) && `${papa.loginUrl(req)}profile`, more: req.papa.start?.more || [], apps: appTiles(req).filter(t => !page.tiles.some(x => same(x, t, String(req.headers.host || '').replace(/:\d+$/, '')))).map(keepTile) });
 });
 app.get('/api/tiles', (req, res) => res.json(pageOf(req).tiles));
+
+// A logo from a description, for the window of a tile.
+const logos = logoFinder({ folder: path.join(DATA, 'logos'), own: () => fs.readdirSync(path.join(__dirname, 'public/img')).filter(f => /\.(svg|png)$/.test(f)) });
+const looking = new Set();
+app.get('/api/logos', async (req, res) => {
+  const q = String(req.query.q || '').trim(), who = req.papa.id || req.papa.user;
+  if (!q || q.length > 150) return res.status(400).json({ error: 'Describe the logo in a few words.' });
+  if (looking.has(who)) return res.status(429).json({ error: 'Still looking for the last one. Try again in a moment.' });
+  looking.add(who);
+  try { const { logos: list, trouble } = await logos.find(q, req.query.more === '1'); res.set('Cache-Control', 'no-store').json({ logos: list, trouble: !!trouble }); }
+  catch (e) { console.error('logos:', e.message); res.status(502).json({ error: 'The search didn’t work. Try again in a moment.' }); }
+  finally { looking.delete(who); }
+});
+app.get('/api/logos/:file', (req, res) => { // these come from elsewhere: shown as pictures, never run
+  const p = logos.read(req.params.file); if (!p) return res.status(404).end();
+  res.set({ 'Content-Type': p.type, 'Cache-Control': 'private, max-age=31536000, immutable', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox" }).send(p.body);
+});
 
 app.put('/api/tiles', (req, res) => {
   if (!Array.isArray(req.body) || req.body.length > 300) return res.status(400).json({ error: 'expected a list of tiles' });
   const error = req.body.map(badTile).find(Boolean);
   if (error) return res.status(400).json({ error });
+  logos.keep(req.body.flatMap(t => [t.logo, t.image]));
   savePage(req.papa, { ...pageOf(req), tiles: req.body.map(keepTile) });
   res.json({ ok: true });
 });
 
 const zone = tz => { try { new Intl.DateTimeFormat('en', { timeZone: tz }); return true; } catch { return false; } };
 const PARTS = {
-  clocks: v => Array.isArray(v) && v.length <= 6 && v.every(c => c && text(c.city, 40) && c.city.trim() && text(c.tz, 60) && zone(c.tz)) && v.map(c => ({ city: c.city.trim(), tz: c.tz })),
+  clocks: v => Array.isArray(v) && v.length <= 6 && v.every(c => c && text(c.city, 40) && c.city.trim() && text(c.tz, 60) && zone(c.tz) && (c.place === undefined || text(c.place, 80))) && v.map(c => ({ city: c.city.trim(), tz: c.tz, ...(c.place?.trim() ? { place: c.place.trim() } : {}) })),
+  face: v => ['analog', 'digital'].includes(v) && v, units: v => ['F', 'C'].includes(v) && v,
   look: v => ['light', 'dark'].includes(v) && v, joke: v => typeof v === 'boolean' && [v], hello: v => typeof v === 'boolean' && [v],
 };
 app.put('/api/page', (req, res) => {
@@ -173,6 +216,13 @@ app.put('/api/page', (req, res) => {
   for (const [k, ok] of Object.entries(PARTS)) if (Object.hasOwn(req.body || {}, k)) { const v = ok(req.body[k]); if (!v) return res.status(400).json({ error: `this can’t be saved: ${k}` }); more[k] = ['joke', 'hello'].includes(k) ? v[0] : v; }
   savePage(req.papa, { ...page, ...more });
   res.json({ ok: true });
+});
+
+// The weather for the clocks on somebody's page, in the same order. A page without clocks of its own says which one it shows.
+const weather = weatherFinder();
+app.get('/api/weather', async (req, res) => {
+  const tz = String(req.query.tz || ''), list = pageOf(req).clocks || (text(tz, 60) && tz && zone(tz) ? [{ city: tz.split('/').pop().replace(/_/g, ' '), tz }] : []);
+  res.set('Cache-Control', 'no-store').json(await weather.all(list));
 });
 
 // What PapaLogin shows on somebody's profile, and their part of "Download everything".
